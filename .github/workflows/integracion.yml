@@ -5,7 +5,7 @@ on:
     branches:
       - main
       - desarrollo
-      - funcionalidad/aplicacion_go
+      - "funcionalidad/**"
 
   pull_request:
     branches:
