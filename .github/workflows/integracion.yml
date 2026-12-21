@@ -1,0 +1,58 @@
+name: Integración continua de Go
+
+on:
+  push:
+    branches:
+      - main
+      - desarrollo
+      - funcionalidad/aplicacion_go
+
+  pull_request:
+    branches:
+      - main
+      - desarrollo
+
+permissions:
+  contents: read
+
+jobs:
+  comprobar_aplicacion:
+    name: Compilar y comprobar aplicación
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Descargar código del repositorio
+        uses: actions/checkout@v6
+
+      - name: Preparar entorno de Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Comprobar versión de Go
+        run: go version
+
+      - name: Compilar aplicación
+        run: go build -o aplicacion .
+
+      - name: Ejecutar pruebas automáticas
+        run: go test -v ./...
+
+      - name: Analizar errores básicos del código
+        run: go vet ./...
+        
+      - name: Instalar analizador de vulnerabilidades
+        run: go install golang.org/x/vuln/cmd/govulncheck@latest
+
+      - name: Analizar vulnerabilidades conocidas
+        run: |
+          "$(go env GOPATH)/bin/govulncheck" ./...
+
+      - name: Instalar analizador de seguridad
+        run: go install github.com/securego/gosec/v2/cmd/gosec@latest
+
+      - name: Analizar seguridad del codigo
+        run: |
+          "$(go env GOPATH)/bin/gosec" ./...
+
