@@ -41,3 +41,10 @@ jobs:
 
       - name: Analizar errores básicos del código
         run: go vet ./...
+        
+      - name: Instalar analizador de vulnerabilidades
+        run: go install golang.org/x/vuln/cmd/govulncheck@latest
+
+      - name: Analizar vulnerabilidades conocidas
+        run: "$(go env GOPATH)/bin/govulncheck" ./...
+
