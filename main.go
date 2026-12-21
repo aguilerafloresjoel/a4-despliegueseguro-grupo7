@@ -1,5 +1,3 @@
-
-
 package main
 
 import (
@@ -72,14 +70,26 @@ func main() {
 	// Configuramos los registros del sistema en formato JSON.
 	registrador := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 
+
+	// Obtenemos el puerto desde una variable de entorno.
+	puerto := os.Getenv("PUERTO")
+
+	// Si no se ha configurado, utilizamos el puerto 18080.
+	if puerto == "" {
+		puerto = "18080"
+	}
+
+	// Limitamos inicialmente el acceso al propio servidor.
+	direccion := "127.0.0.1:" + puerto
+
 	// Configuramos el servidor HTTP.
 	servidor := &http.Server{
-		Addr:              ":8080",
+		Addr:              direccion,
 		Handler:           servidorRutas,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
-	registrador.Info("Servidor iniciado correctamente", "puerto", 8080)
+	registrador.Info("Servidor iniciado correctamente", "direccion", direccion)
 
 	// Iniciamos el servidor y registramos posibles errores.
 	if err := servidor.ListenAndServe(); err != nil {
