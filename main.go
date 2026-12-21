@@ -28,6 +28,7 @@ func inicio(w http.ResponseWriter, r *http.Request) {
 		<body style="font-family: Arial, sans-serif; text-align: center; padding: 30px;">
 			<h1>Aplicación web en Go - Grupo 7</h1>
 			<h2>Actividad 4: Implementación del sistema de despliegue seguro</h2>
+			<p><strong>Versión de pruebas:</strong> staging-v2</p>
 
 			<p>
 				Aplicación desarrollada para comprobar el funcionamiento
