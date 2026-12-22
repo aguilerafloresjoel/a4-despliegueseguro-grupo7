@@ -1,0 +1,130 @@
+name: Integración continua de Go
+
+on:
+  push:
+    branches:
+      - main
+      - desarrollo
+      - "funcionalidad/**"
+
+  pull_request:
+    branches:
+      - main
+      - desarrollo
+
+permissions:
+  contents: read
+
+jobs:
+  comprobar_aplicacion:
+    name: Compilar y comprobar aplicación
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Descargar código del repositorio
+        uses: actions/checkout@v6
+
+      - name: Preparar entorno de Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Comprobar versión de Go
+        run: go version
+
+      - name: Compilar aplicación
+        run: go build -o aplicacion .
+
+      - name: Ejecutar pruebas automáticas
+        run: go test -v ./...
+
+      - name: Analizar errores básicos del código
+        run: go vet ./...
+        
+      - name: Instalar analizador de vulnerabilidades
+        run: go install golang.org/x/vuln/cmd/govulncheck@latest
+
+      - name: Analizar vulnerabilidades conocidas
+        run: |
+          "$(go env GOPATH)/bin/govulncheck" ./...
+
+      - name: Instalar analizador de seguridad
+        run: go install github.com/securego/gosec/v2/cmd/gosec@latest
+
+      - name: Analizar seguridad del codigo
+        run: |
+          "$(go env GOPATH)/bin/gosec" ./...
+          
+      - name: Preparar paquete de despliegue
+        run: |
+          mkdir -p paquete/estatico
+          cp aplicacion paquete/aplicacion
+          cp estatico/imagen_a4.png paquete/estatico/imagen_a4.png
+
+      - name: Guardar paquete de despliegue
+        uses: actions/upload-artifact@v7
+        with:
+          name: aplicacion-go-linux
+          path: paquete/
+          if-no-files-found: error
+          retention-days: 7
+
+
+
+  publicar_staging:
+    name: Publicar candidato de pruebas
+    needs: comprobar_aplicacion
+    if: github.event_name == 'push' && github.ref == 'refs/heads/desarrollo' && vars.A4_PUBLICAR == 'si'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    concurrency: a4-staging
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: aplicacion-go-linux
+          path: paquete
+      - name: Publicar ZIP en GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          (cd paquete && zip -X -q ../aplicacion-go-linux.zip aplicacion estatico/imagen_a4.png)
+          suma=$(sha256sum aplicacion-go-linux.zip | cut -d' ' -f1)
+          echo "A4_PROMOCION=$GITHUB_RUN_NUMBER:$suma" >> "$GITHUB_STEP_SUMMARY"
+          gh release create "a4-stg-$GITHUB_RUN_NUMBER" aplicacion-go-linux.zip --target "$GITHUB_SHA" --prerelease --title "Pruebas $GITHUB_RUN_NUMBER" --notes "Commit $GITHUB_SHA · SHA256 $suma"
+
+  promover_produccion:
+    name: Promover el mismo ZIP aprobado
+    needs: comprobar_aplicacion
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.A4_PUBLICAR == 'si'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: a4-produccion
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Confirmar árbol de Git, candidato y huella
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          APROBACION: ${{ vars.A4_PROMOCION }}
+        run: |
+          set -euo pipefail
+          [[ "$APROBACION" =~ ^([1-9][0-9]{0,8}):([a-f0-9]{64})$ ]] || { echo "Falta la aprobación N:sha256"; exit 1; }
+          n="${BASH_REMATCH[1]}"
+          suma="${BASH_REMATCH[2]}"
+          tag="a4-stg-$n"
+          git diff --quiet "refs/tags/$tag^{tree}" "$GITHUB_SHA^{tree}" -- || { echo "Contenido diferente al validado"; exit 1; }
+          test "$(gh release view "$tag" --json isPrerelease --jq .isPrerelease)" = true
+          temporal=$(mktemp -d)
+          gh release download "$tag" -p aplicacion-go-linux.zip -D "$temporal"
+          cd "$temporal"
+          echo "$suma  aplicacion-go-linux.zip" | sha256sum --check
+          gh release create "a4-prod-$n" aplicacion-go-linux.zip --target "$GITHUB_SHA" --latest=false --title "Producción $n" --notes "Candidato $tag · SHA256 $suma"
