@@ -71,3 +71,60 @@ jobs:
           retention-days: 7
 
 
+
+  publicar_staging:
+    name: Publicar candidato de pruebas
+    needs: comprobar_aplicacion
+    if: github.event_name == 'push' && github.ref == 'refs/heads/desarrollo' && vars.A4_PUBLICAR == 'si'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    concurrency: a4-staging
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: aplicacion-go-linux
+          path: paquete
+      - name: Publicar ZIP en GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          (cd paquete && zip -X -q ../aplicacion-go-linux.zip aplicacion estatico/imagen_a4.png)
+          suma=$(sha256sum aplicacion-go-linux.zip | cut -d' ' -f1)
+          echo "A4_PROMOCION=$GITHUB_RUN_NUMBER:$suma" >> "$GITHUB_STEP_SUMMARY"
+          gh release create "a4-stg-$GITHUB_RUN_NUMBER" aplicacion-go-linux.zip --target "$GITHUB_SHA" --prerelease --title "Pruebas $GITHUB_RUN_NUMBER" --notes "Commit $GITHUB_SHA · SHA256 $suma"
+
+  promover_produccion:
+    name: Promover el mismo ZIP aprobado
+    needs: comprobar_aplicacion
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.A4_PUBLICAR == 'si'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: a4-produccion
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Confirmar árbol de Git, candidato y huella
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          APROBACION: ${{ vars.A4_PROMOCION }}
+        run: |
+          set -euo pipefail
+          [[ "$APROBACION" =~ ^([1-9][0-9]{0,8}):([a-f0-9]{64})$ ]] || { echo "Falta la aprobación N:sha256"; exit 1; }
+          n="${BASH_REMATCH[1]}"
+          suma="${BASH_REMATCH[2]}"
+          tag="a4-stg-$n"
+          git diff --quiet "refs/tags/$tag^{tree}" "$GITHUB_SHA^{tree}" -- || { echo "Contenido diferente al validado"; exit 1; }
+          test "$(gh release view "$tag" --json isPrerelease --jq .isPrerelease)" = true
+          temporal=$(mktemp -d)
+          gh release download "$tag" -p aplicacion-go-linux.zip -D "$temporal"
+          cd "$temporal"
+          echo "$suma  aplicacion-go-linux.zip" | sha256sum --check
+          gh release create "a4-prod-$n" aplicacion-go-linux.zip --target "$GITHUB_SHA" --latest=false --title "Producción $n" --notes "Candidato $tag · SHA256 $suma"
